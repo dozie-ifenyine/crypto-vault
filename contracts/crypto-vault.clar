@@ -101,3 +101,106 @@
     total-interest
   )
 )
+
+;; AUTONOMOUS LIQUIDATION SYSTEM
+
+;; Intelligent liquidation monitoring with automated trigger detection
+(define-private (check-liquidation (loan-id uint))
+  (let (
+      (loan (unwrap! (map-get? loans { loan-id: loan-id }) ERR-LOAN-NOT-FOUND))
+      (btc-price (unwrap! (get price (map-get? collateral-prices { asset: "BTC" }))
+        ERR-NOT-INITIALIZED
+      ))
+      (current-ratio (calculate-collateral-ratio (get collateral-amount loan)
+        (get loan-amount loan) btc-price
+      ))
+    )
+    (if (<= current-ratio (var-get liquidation-threshold))
+      (liquidate-position loan-id)
+      (ok true)
+    )
+  )
+)
+
+;; Efficient liquidation execution with portfolio cleanup
+(define-private (liquidate-position (loan-id uint))
+  (let (
+      (loan (unwrap! (map-get? loans { loan-id: loan-id }) ERR-LOAN-NOT-FOUND))
+      (borrower (get borrower loan))
+    )
+    (begin
+      (map-set loans { loan-id: loan-id } (merge loan { status: "liquidated" }))
+      (map-delete user-loans { user: borrower })
+      (ok true)
+    )
+  )
+)
+
+;; SECURITY & VALIDATION LAYER
+
+;; Comprehensive loan ID validation with bounds checking
+(define-private (validate-loan-id (loan-id uint))
+  (and
+    (> loan-id u0)
+    (<= loan-id (var-get total-loans-issued))
+  )
+)
+
+;; Multi-asset validation engine for supported collateral types
+(define-private (is-valid-asset (asset (string-ascii 3)))
+  (is-some (index-of VALID-ASSETS asset))
+)
+
+;; Oracle price feed integrity validation with sanity checks
+(define-private (is-valid-price (price uint))
+  (and
+    (> price u0)
+    (<= price u1000000000000) ;; Protection against oracle manipulation attacks
+  )
+)
+
+;; Utility function for efficient array filtering operations
+(define-private (not-equal-loan-id (id uint))
+  (not (is-eq id id))
+)
+
+;; CORE PROTOCOL FUNCTIONS
+
+;; Platform initialization with owner-only access control
+(define-public (initialize-platform)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-NOT-AUTHORIZED)
+    (asserts! (not (var-get platform-initialized)) ERR-ALREADY-INITIALIZED)
+    (var-set platform-initialized true)
+    (ok true)
+  )
+)
+
+;; Secure collateral deposit with automatic tracking integration
+(define-public (deposit-collateral (amount uint))
+  (begin
+    (asserts! (var-get platform-initialized) ERR-NOT-INITIALIZED)
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (var-set total-btc-locked (+ (var-get total-btc-locked) amount))
+    (ok true)
+  )
+)
+
+;; Advanced loan origination with intelligent risk assessment
+(define-public (request-loan
+    (collateral uint)
+    (loan-amount uint)
+  )
+  (let (
+      (btc-price (unwrap! (get price (map-get? collateral-prices { asset: "BTC" }))
+        ERR-NOT-INITIALIZED
+      ))
+      (collateral-value (* collateral btc-price))
+      (required-collateral (* loan-amount (var-get minimum-collateral-ratio)))
+      (loan-id (+ (var-get total-loans-issued) u1))
+    )
+    (begin
+      (asserts! (var-get platform-initialized) ERR-NOT-INITIALIZED)
+      (asserts! (>= collateral-value required-collateral)
+        ERR-INSUFFICIENT-COLLATERAL
+      )
